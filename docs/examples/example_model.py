@@ -10,8 +10,8 @@ from lume_cheetah.model import LUMECheetahModel
 from lume_cheetah.simulator import CheetahSimulator
 
 
-def create_example_model():
-    """Create a LUMECheetah model with three quadrupoles, drifts, and a screen."""
+def create_example_model(num_particles: int = 1000):
+    """Create a three-quadrupole LUMECheetah model with the given particle count."""
 
     segment = Segment(
         [
@@ -37,7 +37,7 @@ def create_example_model():
             beta_y=torch.tensor(1.0),
             emittance_x=torch.tensor(1e-7),
             emittance_y=torch.tensor(1e-7),
-            num_particles=1000,
+            num_particles=num_particles,
             energy=torch.tensor(100e6),
             total_charge=torch.tensor(1e-12),
         )
