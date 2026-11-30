@@ -10,8 +10,12 @@ from lume_cheetah.model import LUMECheetahModel
 from lume_cheetah.simulator import CheetahSimulator
 
 
-def create_example_model():
-    """Create a LUMECheetah model with three quadrupoles, drifts, and a screen."""
+def create_example_model(*, trainable_misalignments: bool = False):
+    """Create a three-quadrupole beamline, optionally with trainable offsets.
+
+    By default Cheetah stores offsets as buffers. Set trainable_misalignments
+    to register each quadrupole's two-component offset as a Torch parameter.
+    """
 
     segment = Segment(
         [
@@ -83,4 +87,11 @@ def create_example_model():
 
     # Create the reference model with the defined simulator and variables
     reference_model = LUMECheetahModel(simulator, action_variables=variables)
+    # Register after initialization, which deep-copies the tracked segment.
+    if trainable_misalignments:
+        for element in reference_model.simulator.segment.elements:
+            if isinstance(element, Quadrupole):
+                element.misalignment = torch.nn.Parameter(
+                    torch.zeros_like(element.misalignment)
+                )
     return reference_model

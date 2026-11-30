@@ -590,7 +590,8 @@ def bayesian_additive_model(additive_model):
     return model
 
 
-def test_svi_predictions(bayesian_additive_model):
+@pytest.mark.parametrize("batched", [False, True])
+def test_svi_predictions(bayesian_additive_model, batched):
     from lume_applications.model_calibration.svi import predict_model_svi
 
     inputs = {
@@ -606,6 +607,7 @@ def test_svi_predictions(bayesian_additive_model):
         ["value", "double"],
         draws,
         num_samples=2,
+        batched=batched,
     )
     expected = torch.tensor([[4.0, 6.0], [5.0, 7.0]])
     torch.testing.assert_close(predictions["value"], expected)
@@ -646,7 +648,8 @@ def test_svi_prediction_invalid_samples(
         )
 
 
-def test_svi_gaussian_posterior(bayesian_additive_model):
+@pytest.mark.parametrize("batched", [False, True])
+def test_svi_gaussian_posterior(bayesian_additive_model, batched):
     import pyro
     from lume_applications.model_calibration.svi import infer_model_svi
 
@@ -664,6 +667,7 @@ def test_svi_gaussian_posterior(bayesian_additive_model):
             num_samples=2000,
             init_scale=0.2,
             optimizer=pyro.optim.Adam({"lr": 0.01}),
+            batched=batched,
         )
     samples = result.posterior_samples["model.offset"]
     assert samples.shape == (2000,)
@@ -674,6 +678,189 @@ def test_svi_gaussian_posterior(bayesian_additive_model):
     assert "offset" not in dict(bayesian_additive_model.model.named_parameters())
     torch.testing.assert_close(prior.mean, prior_mean)
     torch.testing.assert_close(prior.stddev, prior_scale)
+
+
+def test_svi_discovers_nested_parameters_and_aliases():
+    import pyro
+    import pyro.distributions as dist
+    from lume_applications.model_calibration.svi import (
+        BayesianModel,
+        infer_model_svi,
+        predict_model_svi,
+    )
+
+    class NestedModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.network = torch.nn.Sequential(torch.nn.Linear(2, 1))
+            self.transforms = torch.nn.ModuleDict(
+                {"QUAD:BCTRL": TorchAffineTransform()}
+            )
+            self.shared_weight = self.network[0].weight
+            self.network[0].bias.requires_grad_(False)
+            self.register_buffer("fixed", torch.ones(1, requires_grad=True))
+
+        def set(self, inputs):
+            self.prediction = self.transforms["QUAD:BCTRL"](self.network(inputs["x"]))
+
+        def get(self, names):
+            return {"y": self.prediction}
+
+    raw = NestedModel().double()
+    expected = {n for n, p in raw.named_parameters() if p.requires_grad}
+    seen = []
+
+    def prior_fn(name, value):
+        seen.append(name)
+        assert not value.requires_grad
+        return dist.Normal(value, torch.full_like(value, 0.2))
+
+    model = BayesianModel.from_parameters(raw, prior_fn)
+    assert set(seen) == expected == set(model.parameter_paths.values())
+    assert len(seen) == 3
+    frozen = raw.network[0].bias.detach().clone()
+    with pyro.get_param_store().scope(), torch.random.fork_rng(devices=[]):
+        pyro.param("unrelated", torch.tensor(3.0))
+        torch.manual_seed(3)
+        result = infer_model_svi(
+            model,
+            {"x": torch.ones(3, 2, dtype=torch.float64)},
+            {"y": torch.zeros(3, 1, dtype=torch.float64)},
+            {"y": 0.2},
+            steps=3,
+            num_samples=4,
+            batched=True,
+        )
+        assert list(pyro.get_param_store()) == ["unrelated"]
+        predictions = predict_model_svi(
+            model,
+            {"x": torch.ones(3, 2, dtype=torch.float64)},
+            ["y"],
+            result.posterior_samples,
+            batched=True,
+        )
+    assert predictions["y"].shape == (4, 3, 1)
+    assert raw.shared_weight is raw.network[0].weight
+    assert raw.network[0].weight.dtype == torch.float64
+    torch.testing.assert_close(raw.network[0].bias, frozen)
+    assert not any(p.requires_grad for p in raw.parameters())
+    assert result.guide_state is not None
+    assert any(
+        not torch.equal(loc, model._pyro_samples[name].mean)
+        for name, loc in result.guide_state["locs"].items()
+    )
+
+
+def test_svi_batched_likelihood_and_gradients(bayesian_additive_model):
+    import pyro
+    from lume_applications.model_calibration.svi import _ObservationModel
+
+    inputs = {"first": torch.arange(6.0).reshape(3, 2), "second": torch.ones(3, 2)}
+    targets = {"value": torch.zeros(3, 2), "double": torch.ones(3, 2)}
+    log_probs, gradients = [], []
+    for batched in (False, True):
+        value = torch.tensor(0.3, requires_grad=True)
+        observation = _ObservationModel(
+            bayesian_additive_model,
+            inputs,
+            targets,
+            {"value": 0.4, "double": 0.7},
+            batched=batched,
+        )
+        with (
+            pyro.get_param_store().scope(),
+            patch.object(
+                bayesian_additive_model.model,
+                "set",
+                wraps=bayesian_additive_model.model.set,
+            ) as set_model,
+        ):
+            trace = pyro.poutine.trace(
+                pyro.poutine.condition(observation, data={"model.offset": value})
+            ).get_trace()
+            log_prob = trace.log_prob_sum()
+            log_probs.append(log_prob.detach())
+            gradients.append(torch.autograd.grad(log_prob, value)[0])
+        assert set_model.call_count == (1 if batched else 3)
+    torch.testing.assert_close(*log_probs)
+    torch.testing.assert_close(*gradients)
+
+
+@pytest.mark.parametrize("positive", [False, True])
+def test_svi_guide_roundtrip_and_future_prior(additive_model, tmp_path, positive):
+    import pyro
+    import pyro.distributions as dist
+    from lume_applications.model_calibration.svi import BayesianModel, infer_model_svi
+
+    initial = deepcopy(additive_model)
+
+    def prior_fn(name, value):
+        distribution = dist.LogNormal if positive else dist.Normal
+        return distribution(torch.zeros_like(value), torch.ones_like(value))
+
+    model = BayesianModel.from_parameters(additive_model, prior_fn)
+    result = infer_model_svi(
+        model,
+        {"first": torch.zeros(2), "second": torch.zeros(2)},
+        {"value": torch.ones(2)},
+        {"value": 0.2},
+        steps=5,
+        num_samples=3,
+        batched=True,
+    )
+    path = tmp_path / "guide.pt"
+    torch.save(result.guide_state, path)
+    state = torch.load(path, weights_only=True)
+    restored = BayesianModel.from_parameters(initial, prior_fn)
+    distributions = restored.posterior_distributions(state)
+    loc, scale = state["locs"]["parameter_0"], state["scales"]["parameter_0"]
+    expected = (dist.LogNormal if positive else dist.Normal)(loc, scale)
+    values = torch.tensor([0.1, 0.5, 1.0])
+    torch.testing.assert_close(
+        distributions["parameter_0"].log_prob(values), expected.log_prob(values)
+    )
+    restored.load_posterior(state)
+    with pyro.get_param_store().scope():
+        restored.bind_parameters()
+        if positive:
+            assert initial.offset > 0
+    updated = infer_model_svi(
+        restored,
+        {"first": torch.zeros(1), "second": torch.zeros(1)},
+        {"value": torch.ones(1)},
+        {"value": 0.2},
+        steps=2,
+        num_samples=2,
+        batched=True,
+    )
+    assert updated.posterior_samples["model.parameter_0"].shape == (2,)
+    with pytest.raises(ValueError, match="parameter_paths"):
+        restored.load_posterior({**state, "parameter_paths": {}})
+
+
+@pytest.mark.parametrize("kind", ["shape", "type", "discrete", "empty"])
+def test_svi_discovery_rejects_invalid_priors(additive_model, kind):
+    import pyro.distributions as dist
+    from lume_applications.model_calibration.svi import BayesianModel
+
+    if kind == "empty":
+        additive_model.offset.requires_grad_(False)
+    priors = {
+        "shape": dist.Normal(torch.zeros(2), torch.ones(2)),
+        "type": None,
+        "discrete": dist.Bernoulli(torch.tensor(0.5)),
+        "empty": dist.Normal(0.0, 1.0),
+    }
+    with pytest.raises(
+        TypeError if kind == "type" else ValueError,
+        match={
+            "shape": "shape",
+            "type": "distribution",
+            "discrete": "continuous",
+            "empty": "trainable",
+        }[kind],
+    ):
+        BayesianModel.from_parameters(additive_model, lambda name, value: priors[kind])
 
 
 @pytest.mark.parametrize("noise_scale", [0.0, -1.0, float("nan"), float("inf")])
