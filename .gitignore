@@ -232,3 +232,8 @@ __marimo__/
 
 # vscode
 .vscode/
+
+# dev
+dev/
+
+lightning_logs/

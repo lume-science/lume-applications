@@ -1,4 +1,5 @@
 from copy import deepcopy
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -14,6 +15,8 @@ from lume_cheetah.simulator import CheetahSimulator
 
 from lume_applications.model_calibration import (
     CalibrationModule,
+    TorchAffineTransform,
+    TorchModelWithTransforms,
     calibrate_model,
     get_trainable_parameters,
 )
@@ -193,6 +196,51 @@ def test_calibration_single_step(quadrupole_scan_dataset, model):
         torch.testing.assert_close(value, original)
 
 
+def test_transform_and_misalignment_calibration(model):
+    model.simulator.segment.SCR1.pixel_size = torch.tensor([2e-4, 2e-4])
+    reference = deepcopy(model)
+    reference.simulator.segment.Q1.misalignment = torch.tensor([1e-3, -2e-3])
+    # Cheetah's current complex-sqrt backward returns NaN at exactly k1=0.
+    strengths = torch.linspace(-2.0, 2.0, 8)
+    images = []
+    for strength in strengths:
+        reference.set({"Q1_k": 1.1 * strength + 0.15})
+        images.append(reference.get(["screen_image"])["screen_image"].detach().clone())
+    images = torch.stack(images)
+    model.simulator.segment.Q1.misalignment = torch.nn.Parameter(torch.zeros(2))
+    wrapper = TorchModelWithTransforms(model, {"Q1_k": TorchAffineTransform()})
+    transform = wrapper.transforms["Q1_k"]
+    optimizer = torch.optim.Adam(
+        [
+            {"params": [model.simulator.segment.Q1.misalignment], "lr": 1e-4},
+            {"params": wrapper.transform_parameters, "lr": 1e-2},
+        ]
+    )
+    image_scale = images.abs().max()
+    history = calibrate_model(
+        wrapper,
+        {"Q1_k": strengths},
+        {"screen_image": images},
+        optimizer,
+        steps=150,
+        loss_fn=lambda prediction, target: torch.nn.functional.mse_loss(
+            prediction / image_scale, target / image_scale
+        ),
+    )
+    assert history[-1] < history[0] * 0.1
+    assert transform.scale.item() != 1.0
+    assert transform.offset.item() != 0.0
+    for parameter in get_trainable_parameters(wrapper):
+        assert parameter.grad is not None
+        assert torch.isfinite(parameter.grad).all()
+        assert (parameter.grad != 0).all()
+    strength = torch.tensor(0.5, requires_grad=True)
+    wrapper.set({"Q1_k": strength})
+    torch.testing.assert_close(model.simulator.segment.Q1.k1, transform(strength))
+    wrapper.get(["screen_image"])["screen_image"].square().sum().backward()
+    assert strength.grad is not None and torch.isfinite(strength.grad)
+
+
 def test_svi_misalignment(quadrupole_scan_dataset, model):
     import pyro
     import pyro.distributions as dist
@@ -350,6 +398,51 @@ def additive_model():
             return {name: outputs[name] for name in names}
 
     return AdditiveModel()
+
+
+@pytest.mark.parametrize("samples", [1, 3])
+@pytest.mark.parametrize("reduction", ["mean", "sum"])
+def test_calibration_batches_set_get_without_changing_loss(
+    additive_model, samples, reduction
+):
+    inputs = {
+        "first": torch.arange(samples * 2, dtype=torch.float32).reshape(samples, 2),
+        "second": torch.ones(samples, 2),
+    }
+    targets = {"value": torch.zeros(samples, 2), "double": torch.ones(samples, 2)}
+
+    def loss_fn(prediction, target):
+        return torch.nn.functional.mse_loss(prediction, target, reduction=reduction)
+
+    calibration = CalibrationModule(
+        additive_model,
+        inputs,
+        targets,
+        torch.optim.SGD([additive_model.offset], lr=0.01),
+        loss_fn=loss_fn,
+        loss_weights={"double": 0.25},
+    )
+    expected_prediction = inputs["first"] + inputs["second"] + additive_model.offset
+    expected = sum(
+        loss_fn(prediction, target) + 0.25 * loss_fn(2 * prediction, double_target)
+        for prediction, target, double_target in zip(
+            expected_prediction, targets["value"], targets["double"], strict=True
+        )
+    )
+    expected_gradient = torch.autograd.grad(expected, additive_model.offset)[0]
+    with (
+        patch.object(additive_model, "set", wraps=additive_model.set) as set_values,
+        patch.object(additive_model, "get", wraps=additive_model.get) as get_values,
+    ):
+        total, _ = calibration.evaluate_loss(calibration.inputs, calibration.targets)
+    set_values.assert_called_once()
+    get_values.assert_called_once_with(["value", "double"])
+    for name in inputs:
+        torch.testing.assert_close(set_values.call_args.args[0][name], inputs[name])
+    torch.testing.assert_close(total, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(total, additive_model.offset)[0], expected_gradient
+    )
 
 
 @pytest.mark.parametrize("use_trainer", [False, True])
