@@ -71,6 +71,31 @@ def generalized_taylor(
 
 
 class GeneralizedLUMEPrior(torch.nn.Module):
+    """GP prior mean evaluated directly through the LUME model:
+
+        f_prior(x) = g(model(x))
+
+    Unlike GeneralizedTaylorPrior, no expansion is made: each call sets the model
+    inputs to x and reads the outputs back, so the prior is exact but costs one
+    model evaluation per call. The model is deepcopy'd so no changes to the
+    original model occur. If x is batched, the model must accept batched input tensors.
+
+    Parameters
+    ----------
+    model : LUMEModel
+        LUME model with lume-variables. Must preserve the PyTorch computation
+        graph between model.set() and model.get() for the prior to be differentiable.
+    input_names : list of str
+        Input variable names set on the model. Their order fixes the order of the
+        last dimension of x.
+    output_names : list of str
+        Outputs read from the model and passed to g as a dict keyed by name.
+    g : callable
+        Maps y: dict[str, torch.Tensor] to the prior mean, e.g.
+        g(y) = y["sigma_x"]**2 + y["sigma_y"]**2.
+
+    """
+
     def __init__(
         self,
         model: LUMEModel,
