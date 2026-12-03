@@ -38,8 +38,8 @@ class AffineTransform:
 
     def __init__(self, scale: float = 1.0, offset: float = 0.0) -> None:
         validate_affine_parameters(scale, offset)
-        self.scale: float | torch.Tensor = float(scale)
-        self.offset: float | torch.Tensor = float(offset)
+        self.scale: float = float(scale)
+        self.offset: float = float(offset)
 
     def _validate_parameters(self) -> None:
         validate_affine_parameters(float(self.scale), float(self.offset))

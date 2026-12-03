@@ -10,6 +10,7 @@ from .transforms import (
     TorchAffineTransform,
     TorchModelWithTransforms,
 )
+from .black_box import BlackBoxCalibration, calibrate_model as calibrate_model_black_box
 
 __all__ = [
     "CalibrationModule",
@@ -20,4 +21,6 @@ __all__ = [
     "AffineTransform",
     "TorchAffineTransform",
     "TorchModelWithTransforms",
+    "BlackBoxCalibration",
+    "calibrate_model_black_box",
 ]
