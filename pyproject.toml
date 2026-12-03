@@ -32,6 +32,7 @@ examples = [
     "matplotlib",
     "ipykernel",
     "pandas",
+    "botorch",
     "xopt",
 ]
 
