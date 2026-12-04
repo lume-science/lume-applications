@@ -1,8 +1,9 @@
 # LUME Applications
 
-Reusable calibration and online control workflows for differentiable LUME simulation models. Fit
+Reusable calibration and online control workflows for LUME simulation models. Fit
 model parameters with PyTorch Lightning, infer parameter distributions with
-Pyro stochastic variational inference (SVI), or use models to inform optimization in Xopt.
+Pyro stochastic variational inference (SVI), calibrate black-box simulations with
+Xopt Bayesian optimization, or use models to inform optimization in Xopt.
 
 The included Cheetah example learns a quadrupole's transverse misalignment from
 screen images collected over a quadrupole-strength scan. It uses an in-process
@@ -22,7 +23,7 @@ For an editable installation with tests and notebook dependencies:
 python -m pip install -e '.[test,examples]'
 ```
 
-Runtime dependencies include PyTorch, Lightning, Pyro, Cheetah, and LUMEcheetah.
+Runtime dependencies include PyTorch, Lightning, Pyro, Cheetah, LUMEcheetah, and Xopt.
 The `test` extra adds pytest; `examples` adds matplotlib and ipykernel. Open the
 example notebook in a notebook frontend such as VS Code and select the Python
 environment where the package is installed.
@@ -86,6 +87,40 @@ optimizer = torch.optim.Adam(groups)
 # Pass wrapped and optimizer to CalibrationModule as usual.
 ```
 
+### Black-box calibration with Xopt
+
+For expensive, non-differentiable simulations, use `calibrate_model_black_box`
+(also named `calibrate_model` in `model_calibration.black_box`). It uses Xopt's
+expected-improvement Bayesian optimizer. Each candidate evaluates the complete
+calibration scan sequentially: the simulator needs only scalar/array `set` and
+`get`, not Torch, gradients, or batched simulation support.
+
+```python
+from lume_applications.model_calibration import (
+    AffineTransform, ModelWithTransforms, calibrate_model_black_box,
+)
+
+wrapped = ModelWithTransforms(model, {"Q1_k": AffineTransform()})
+
+def set_parameters(wrapped, parameters):
+    # Apply absolute values via model.set, property setters, or simulator APIs.
+    wrapped.model.set({"initial_beta_x": parameters["beta_x"]})
+
+result = calibrate_model_black_box(
+    wrapped,
+    inputs={"Q1_k": [0.5, 1.0, 1.5]},
+    targets={"sigma_x": [0.0012, 0.0009, 0.0007]},
+    transform_bounds={"Q1_k": {"scale": (0.9, 1.1), "offset": (-0.1, 0.1)}},
+    parameter_bounds={"beta_x": (1.0, 5.0)},
+    parameter_setter=set_parameters,
+    n_initial=8,
+    steps=30,
+    seed=42,
+)
+print(result.data)  # candidate parameters, loss, loss/sigma_x, timing/error metadata
+wrapped.set({"Q1_k": 1.0})  # fresh inputs after restoration of the best parameters
+print(wrapped.get(["sigma_x"]))
+```
 
 ## Tests
 

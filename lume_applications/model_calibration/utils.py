@@ -64,7 +64,7 @@ def validate_training_data(
 
 def validate_loss_weights(
     loss_weights: Mapping[str, float] | None,
-    targets: Mapping[str, torch.Tensor],
+    targets: Mapping[str, Any],
 ) -> dict[str, float]:
     """Validate target weights and return a copy with omitted weights set to one."""
     weights = {} if loss_weights is None else dict(loss_weights)

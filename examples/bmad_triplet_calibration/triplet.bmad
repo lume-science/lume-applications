@@ -1,0 +1,18 @@
+! Uncoupled 100 MeV transport line; k1 is in m^-2.
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[e_tot] = 100e6
+beginning[beta_a] = 3.0
+beginning[alpha_a] = -0.5
+beginning[beta_b] = 4.0
+beginning[alpha_b] = 0.3
+
+q1: quadrupole, l = 0.2, k1 = 1.0
+d1: drift, l = 0.6
+q2: quadrupole, l = 0.2, k1 = -1.3
+d2: drift, l = 0.6
+q3: quadrupole, l = 0.2, k1 = 0.8
+d3: drift, l = 1.5
+screen: marker
+triplet: line = (q1, d1, q2, d2, q3, d3, screen)
+use, triplet

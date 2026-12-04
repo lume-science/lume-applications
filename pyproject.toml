@@ -10,6 +10,8 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "h5py",
+    "numpy",
+    "xopt>=3",
     "torch>=2.0",
     "lightning>=2.5",
     "pyro-ppl>=1.9",
@@ -32,7 +34,9 @@ examples = [
     "matplotlib",
     "ipykernel",
     "pandas",
-    "xopt",
+]
+bmad = [
+    "lume-bmad @ git+https://github.com/lume-science/lume-bmad.git",
 ]
 
 [tool.setuptools.packages.find]
