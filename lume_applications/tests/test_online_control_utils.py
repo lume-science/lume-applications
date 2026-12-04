@@ -37,11 +37,16 @@ def test_model_optimum_respects_bounds_order_and_preserves_model(
         batched=batched,
     )
     expected = target.clamp(torch.tensor([-1.0, -2.0]), torch.tensor([1.0, 2.0]))
-    torch.testing.assert_close(torch.stack([optimum["x0"], optimum["x1"]]), expected, atol=5e-6, rtol=1e-4)
+    torch.testing.assert_close(
+        torch.stack([optimum["x0"], optimum["x1"]]), expected, atol=5e-6, rtol=1e-4
+    )
     assert not any(value.requires_grad for value in optimum.values())
     state = model.get(model.input_names)
     torch.testing.assert_close(
-        torch.stack([state[name] for name in model.input_names]), initial, atol=5e-6, rtol=1e-4
+        torch.stack([state[name] for name in model.input_names]),
+        initial,
+        atol=5e-6,
+        rtol=1e-4,
     )
 
 
