@@ -16,6 +16,9 @@ dependencies = [
     "cheetah-accelerator",
     "lume-base",
     "lume-cheetah @ git+https://github.com/lume-science/lume-cheetah.git",
+    "botorch",
+    "pandas",
+    "xopt>=3.0",
 ]
 
 [project.optional-dependencies]
@@ -31,8 +34,6 @@ dev = [
 examples = [
     "matplotlib",
     "ipykernel",
-    "pandas",
-    "xopt",
 ]
 
 [tool.setuptools.packages.find]
