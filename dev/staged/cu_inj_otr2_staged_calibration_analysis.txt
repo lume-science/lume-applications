@@ -1,0 +1,43 @@
+ARCHIVED CALIBRATION MODEL ANALYSIS REPORT
+================================================================================
+
+ARCHIVE INFORMATION
+--------------------------------------------------------------------------------
+Path: cu_inj_otr2_staged_calibration.h5
+Size: 1.05 MB
+Datasets: 17
+
+MODEL PARAMETERS
+--------------------------------------------------------------------------------
+Total Parameters: 18
+
+Transform Parameters:
+  transform_QUAD:IN20:361:BCTRL_offset: 0.011103260415399902
+  transform_QUAD:IN20:361:BCTRL_scale: 0.9403647992855968
+  transform_QUAD:IN20:371:BCTRL_offset: 0.0017209501246843164
+  transform_QUAD:IN20:371:BCTRL_scale: 0.9849881609550498
+  transform_QUAD:IN20:425:BCTRL_offset: 0.04432456112717671
+  transform_QUAD:IN20:425:BCTRL_scale: 0.7556379501735858
+  transform_QUAD:IN20:441:BCTRL_offset: 0.01840260842400905
+  transform_QUAD:IN20:441:BCTRL_scale: 0.7465139467291896
+  transform_QUAD:IN20:511:BCTRL_offset: 0.08878716690342177
+  transform_QUAD:IN20:511:BCTRL_scale: 1.3118466660585206
+  transform_QUAD:IN20:525:BCTRL_offset: -0.8086378923606979
+  transform_QUAD:IN20:525:BCTRL_scale: 0.9458299409758323
+
+MODEL PREDICTION ERROR METRICS
+--------------------------------------------------------------------------------
+Plane X:
+  Valid measurements: 339
+  Mean absolute error (MAE): 0.012022 mm
+  Fractional MAE: 4.82%
+  Mean measured value: 0.249304 mm
+
+Plane Y:
+  Valid measurements: 325
+  Mean absolute error (MAE): 0.007632 mm
+  Fractional MAE: 2.90%
+  Mean measured value: 0.263236 mm
+
+
+================================================================================
