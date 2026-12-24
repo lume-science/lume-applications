@@ -10,7 +10,7 @@ from lume.variables import ScalarVariable
 from lume_cheetah.model import CheetahInitialParticlesMixIn
 from lume_cheetah.staged_model import CheetahFinalParticlesMixIn
 from lume_torch.variables import TorchScalarVariable
-from lume_applications.model_calibration.surrogate_models.beam_surrogate import (
+from lume_applications.model_calibration.beams.beam_surrogate import (
     NeuralNetworkBeamSurrogate,
     NNBeam,
     InputNormalizer,
@@ -379,6 +379,29 @@ class MomentNetwork(torch.nn.Module):
 
 class TestNeuralNetworkBeamSurrogate:
     """Test the NeuralNetworkBeamSurrogate class."""
+
+    def test_load_archive_from_previous_package(
+        self, simple_input_variables, nn_beam, tmp_path, monkeypatch
+    ):
+        model = NeuralNetworkBeamSurrogate(
+            simple_input_variables, nn_beam, num_particles=64, dtype=torch.float64
+        )
+        path = tmp_path / "legacy.h5"
+        with monkeypatch.context() as legacy:
+            for cls in (InputNormalizer, NNBeam, NeuralNetworkBeamSurrogate):
+                legacy.setattr(
+                    cls,
+                    "__module__",
+                    "lume_applications.model_calibration.surrogate_models.beam_surrogate",
+                )
+            model.to_archive(path)
+
+        restored = NeuralNetworkBeamSurrogate.from_archive(path)
+        assert isinstance(restored.network, NNBeam)
+        torch.testing.assert_close(
+            restored.cheetah_final_particles.particles,
+            model.cheetah_final_particles.particles,
+        )
 
     @pytest.mark.parametrize("location_kind", ["path", "string", "group"])
     def test_archive_round_trip(

@@ -27,6 +27,9 @@ The `test` extra adds pytest; `examples` adds matplotlib and ipykernel. Open the
 example notebook in a notebook frontend such as VS Code and select the Python
 environment where the package is installed.
 
+For GPSR beam reconstruction, install the optional GPSR dependency from its
+repository with `python -m pip install -e '.[gpsr]'`.
+
 ## Model Calibration
 
 `CalibrationModule` sums the scalar losses across scan points for each target,
@@ -43,6 +46,46 @@ still controls reduction within each output; the default MSE averages image pixe
 `CalibrationModule` directly to access per-target histories. Summing instead of
 averaging increases loss and gradient scales with scan size and target count;
 existing learning rates may need adjustment.
+
+Beam models are available from `lume_applications.model_calibration.beams`.
+The former `surrogate_models` imports remain available for compatibility,
+including when loading existing beam-surrogate archives.
+
+### GPSR beam reconstruction
+
+`GPSRBeamModel` makes a GPSR generator a differentiable source stage. Given a
+configured `LUMECheetahModel` called `beamline`, batched scan settings, and
+measured screen images:
+
+```python
+import torch
+from gpsr.beams import NNParticleBeamGenerator, NNTransform
+from lume_cheetah.staged_model import CheetahStagedModel
+from lume_applications.model_calibration import calibrate_model, get_trainable_parameters
+from lume_applications.model_calibration.beams import GPSRBeamModel
+
+generator = NNParticleBeamGenerator(
+    n_particles=10000,
+    energy=100e6,  # eV
+    transformer=NNTransform(2, 20, output_scale=1e-3),
+)
+generator.particle_charges.fill_(1e-12 / 10000)  # charge per macroparticle, C
+source = GPSRBeamModel(generator)
+model = CheetahStagedModel([source, beamline])
+optimizer = torch.optim.Adam(get_trainable_parameters(model), lr=1e-3)
+history = calibrate_model(
+    model, {"Q1_k": scan_settings}, {"screen_image": measured_images},
+    optimizer, steps=100,
+)
+```
+
+Configure the downstream screen for differentiable particle imaging, and scale
+the image loss and learning rate for the data. The generator controls its own
+coordinate conventions, charge, reference energy, sampling and random state;
+each source access generates a new beam. GPSR's `NNParticleBeamGenerator`
+keeps its base particles fixed until explicitly resampled. The source has no
+LUME variables and `reset()` does not reset learned weights. Its generator is
+registered as a Torch submodule of the staged model.
 
 ### Bidirectional calibration transforms
 
@@ -94,6 +137,8 @@ After installing the `test` extra, run from the repository root:
 ```bash
 python -m pytest lume_applications/tests -q
 ```
+
+Install the `gpsr` extra to run the GPSR integration tests.
 
 For CPU-only runs on systems with incompatible CUDA drivers, set
 `CUDA_VISIBLE_DEVICES=''` before starting Python. In a notebook, set it before
