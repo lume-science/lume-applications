@@ -35,6 +35,9 @@ examples = [
     "matplotlib",
     "ipykernel",
 ]
+gpsr = [
+    "gpsr @ git+https://github.com/roussel-ryan/gpsr.git@5a630407ae318c090a8d997bede70cabd35e5cbc",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]
